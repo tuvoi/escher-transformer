@@ -358,12 +358,15 @@ function outline(S,z0,z1){const w=S.wmm,h=S.hmm,pts=S.shape==='ellipse'?[...Arra
  return{V:new Float32Array(V),F:new Uint32Array(F)}}
 
 // A watertight block for every pixel picked by sel, from height z0 to z1 (mm).
-function prism(sel,z0,z1){const {gw,gh,cell}=P,V=[],F=[],W1=gw+1,idx=[new Int32Array(W1*(gh+1)).fill(-1),new Int32Array(W1*(gh+1)).fill(-1)];
- const vt=(lv,i,j)=>{const m=idx[lv],k=j*W1+i;if(m[k]<0){m[k]=V.length/3;V.push(i*cell,(gh-j)*cell,lv?z1:z0)}return m[k]};
+// Where two pixels touch only at a corner, each gets its own copy of that corner, so no edge is shared by more than two faces.
+function prism(sel,z0,z1){const {gw,gh,cell}=P,V=[],F=[],W1=gw+1,idx=[0,1,2,3].map(()=>new Int32Array(W1*(gh+1)).fill(-1));
+ const on=(i,j)=>i>=0&&j>=0&&i<gw&&j<gh&&sel(j*gw+i);
+ const pinch=(i,j)=>{const a=on(i-1,j-1),b=on(i,j-1),c=on(i-1,j),d=on(i,j);return(a&&d&&!b&&!c)||(b&&c&&!a&&!d)};
+ let ci=0,cj=0;// the pixel being built
+ const vt=(lv,i,j)=>{const alt=cj<j&&pinch(i,j)?2:0,m=idx[lv+alt],k=j*W1+i;if(m[k]<0){m[k]=V.length/3;V.push(i*cell,(gh-j)*cell+(alt?.002:0),lv?z1:z0)}return m[k]};
  const quad=(a,b,c,d,n)=>{const ax=V[a*3],ay=V[a*3+1],az=V[a*3+2],ux=V[b*3]-ax,uy=V[b*3+1]-ay,uz=V[b*3+2]-az,wx=V[c*3]-ax,wy=V[c*3+1]-ay,wz=V[c*3+2]-az;
   const dot=(uy*wz-uz*wy)*n[0]+(uz*wx-ux*wz)*n[1]+(ux*wy-uy*wx)*n[2];if(dot>0)F.push(a,b,c,a,c,d);else F.push(a,c,b,a,d,c)};
- const on=(i,j)=>i>=0&&j>=0&&i<gw&&j<gh&&sel(j*gw+i);
- for(let j=0;j<gh;j++)for(let i=0;i<gw;i++){if(!sel(j*gw+i))continue;
+ for(let j=0;j<gh;j++)for(let i=0;i<gw;i++){if(!sel(j*gw+i))continue;ci=i;cj=j;
   quad(vt(1,i,j),vt(1,i+1,j),vt(1,i+1,j+1),vt(1,i,j+1),[0,0,1]);
   quad(vt(0,i,j),vt(0,i+1,j),vt(0,i+1,j+1),vt(0,i,j+1),[0,0,-1]);
   if(!on(i-1,j))quad(vt(0,i,j),vt(0,i,j+1),vt(1,i,j+1),vt(1,i,j),[-1,0,0]);

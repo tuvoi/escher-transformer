@@ -86,6 +86,24 @@ button:disabled{opacity:.5;cursor:wait}
           <option value="clamp">Leave blank</option>
         </select>
       </div>
+      <div class="row">
+        <span class="lab">Save as wallpaper</span>
+        <div class="two">
+          <select id="wres" aria-label="Wallpaper size">
+            <option value="1920x1080">Full HD 1920 × 1080</option>
+            <option value="2560x1440" selected>QHD 2560 × 1440</option>
+            <option value="3840x2160">4K 3840 × 2160</option>
+            <option value="3440x1440">Ultrawide 3440 × 1440</option>
+            <option value="2560x1600">16:10 2560 × 1600</option>
+            <option value="2880x1800">MacBook 2880 × 1800</option>
+            <option value="1290x2796">Phone 1290 × 2796</option>
+            <option value="2048x2048">Square 2048 × 2048</option>
+          </select>
+          <select id="wfmt" aria-label="File type"><option value="png">PNG (best quality)</option><option value="jpg">JPEG (smaller)</option></select>
+        </div>
+        <div class="btns"><button id="wdl" type="button">Download wallpaper</button></div>
+        <p class="note" id="wmsg">Saves the transform shown above, framed to the screen shape you pick.</p>
+      </div>
     </div>
   </section>
   <div class="gridhead">
@@ -172,7 +190,7 @@ for(const t of T){state[t.id]={zoom:1,rot:0};for(const q of t.p)state[t.id][q.k]
 let cur='droste',src=null,mode='mirror';
 const $=id=>document.getElementById(id);
 
-function sample(img){const c=document.createElement('canvas'),m=1200,s=Math.min(1,m/Math.max(img.width,img.height));
+function sample(img){const c=document.createElement('canvas'),m=4096,s=Math.min(1,m/Math.max(img.width,img.height));
  c.width=Math.max(1,Math.round(img.width*s));c.height=Math.max(1,Math.round(img.height*s));
  const g=c.getContext('2d');g.drawImage(img,0,0,c.width,c.height);return{w:c.width,h:c.height,d:g.getImageData(0,0,c.width,c.height).data}}
 
@@ -385,6 +403,25 @@ async function zip(files){const enc=new TextEncoder(),parts=[],cd=[];let off=0;
  const cdSize=cd.reduce((s,x)=>s+x.byteLength,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
  return new Uint8Array(await new Blob([...parts,...cd,e]).arrayBuffer())}
 
+// Saves a file: through Claude's download prompt inside claude.ai, or as a normal browser download elsewhere.
+async function saveFile(name,blob){
+ if(!(window.claude&&window.claude.use)){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return 'downloaded'}
+ const dl=await window.claude.use('downloads');if(!dl)return 'unavailable';
+ await dl.save({filename:name,data:blob});return 'saved'}
+
+$('wdl').addEventListener('click',async()=>{const btn=$('wdl'),msg=$('wmsg');btn.disabled=true;msg.textContent='Rendering…';
+ try{await new Promise(r=>setTimeout(r,30));const [W,H]=$('wres').value.split('x').map(Number),fmt=$('wfmt').value;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d');
+  const t=T.find(x=>x.id===cur);g.putImageData(renderData(t,W,H,true),0,0);
+  let outc=cv;
+  if(fmt==='jpg'){outc=document.createElement('canvas');outc.width=W;outc.height=H;const g2=outc.getContext('2d');g2.fillStyle='#000';g2.fillRect(0,0,W,H);g2.drawImage(cv,0,0)}
+  const blob=await new Promise(r=>outc.toBlob(r,fmt==='jpg'?'image/jpeg':'image/png',.92));
+  if(!blob)throw new Error('The picture could not be encoded.');
+  const res=await saveFile(`escher-${t.id}-${W}x${H}.${fmt}`,blob);
+  msg.textContent=res==='unavailable'?'Downloads are not available in this view. Open the page on claude.ai or the GitHub site to save it.':`Saved ${W} × ${H} wallpaper.`}
+ catch(e){msg.textContent=e&&e.code==='declined'?'Saves the transform shown above, framed to the screen shape you pick.':e&&e.code?`The download did not go through (${e.code}).`:(e&&e.message)||'Something went wrong.'}
+ finally{btn.disabled=false}});
+
 const README=`Escher relief for Bambu Studio
 
 1. In Bambu Studio choose File > Import > Import 3MF/STL and pick escher-relief.3mf.
@@ -412,12 +449,9 @@ $('pdl').addEventListener('click',async()=>{const btn=$('pdl');btn.disabled=true
   const files=[{name:'escher-relief.3mf',data:tmf,store:true},{name:'README.txt',data:README},...(S.stl?real.map(p=>({name:`stl/${p.file}.stl`,data:stl(p.m,p.name)})):[])];
   const out=await zip(files);
   pmsg.textContent='Ready, asking to save…';
-  const fname=`escher-relief-${cur}.zip`;
-  if(!(window.claude&&window.claude.use)){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/zip'}));a.download=fname;document.body.appendChild(a);a.click();a.remove();
-   setTimeout(()=>URL.revokeObjectURL(a.href),60000);pmsg.textContent=`Downloaded. Unzip it and open escher-relief.3mf in Bambu Studio (steps are in README.txt). ${real.length} parts.`;return}
-  const dl=await window.claude.use('downloads');
-  if(!dl){pmsg.textContent='Downloads are not available in this view. Open the page on claude.ai in a browser to save the file.';return}
-  await dl.save({filename:fname,data:new Blob([out])});pmsg.textContent=`Saved. Unzip it and open escher-relief.3mf in Bambu Studio (steps are in README.txt). ${real.length} parts.`}
+  const res=await saveFile(`escher-relief-${cur}.zip`,new Blob([out],{type:'application/zip'}));
+  if(res==='unavailable'){pmsg.textContent='Downloads are not available in this view. Open the page on claude.ai or the GitHub site to save the file.';return}
+  pmsg.textContent=`Saved. Unzip it and open escher-relief.3mf in Bambu Studio (steps are in README.txt). ${real.length} parts.`}
  catch(e){pmsg.textContent=e&&e.code==='declined'?pmsg0:e&&e.code?`The download did not go through (${e.code}).`:(e&&e.message)||'Something went wrong while building the model.'}
  finally{btn.disabled=false}});
 

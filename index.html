@@ -312,17 +312,29 @@ function renderCols(){const n=P.cols.length;
  $('pcols').innerHTML=P.cols.map((c,i)=>`<div><input type="color" data-i="${i}" value="${c}" aria-label="Colour ${i+1}"><input type="number" data-h="${i}" min="0" max="10" step="0.2" value="${P.heights[i]}" aria-label="Height of colour ${i+1} in mm"></div>`).join('');
  const keep=Math.min(+$('pbc').value||0,n-1);$('pbc').innerHTML=P.cols.map((_,i)=>`<option value="${i}">Colour ${i+1}</option>`).join('');$('pbc').value=keep}
 
-function drawPreview(){const {gw,gh,labels}=P,cv=$('pv');cv.width=gw;cv.height=gh;
+function drawPreview(){const {gw,gh,labels}=P,cv=$('pv'),S=settings(),sm=S.edge==='smooth',sc=sm?Math.max(1,Math.floor(1200/Math.max(gw,gh))):1;
+ cv.width=gw*sc;cv.height=gh*sc;cv.style.imageRendering=sm?'auto':'pixelated';
  cv.style.width=gw>=gh?'100%':'auto';cv.style.height=gw>=gh?'auto':'100%';cv.parentNode.style.aspectRatio=`${Math.max(gw/gh,.6)}`;
- const ctx=cv.getContext('2d'),im=ctx.createImageData(gw,gh),rgb=P.cols.map(h=>[1,3,5].map(o=>parseInt(h.substr(o,2),16)));
- for(let k=0;k<gw*gh;k++){const l=labels[k];if(l===255)continue;const c=rgb[l];im.data.set([c[0],c[1],c[2],255],k*4)}
- ctx.putImageData(im,0,0);const S=settings();
+ const ctx=cv.getContext('2d');
+ if(!sm){const im=ctx.createImageData(gw,gh),rgb=P.cols.map(h=>[1,3,5].map(o=>parseInt(h.substr(o,2),16)));
+  for(let k=0;k<gw*gh;k++){const l=labels[k];if(l===255)continue;const c=rgb[l];im.data.set([c[0],c[1],c[2],255],k*4)}
+  ctx.putImageData(im,0,0)}
+ else{// same marching-squares outlines as the smooth 3D model, drawn on top of the base colour
+  ctx.fillStyle=P.cols[+$('pbc').value||0];ctx.beginPath();
+  if(S.shape==='ellipse')ctx.ellipse(cv.width/2,cv.height/2,cv.width/2,cv.height/2,0,0,TAU);else ctx.rect(0,0,cv.width,cv.height);ctx.fill();
+  P.cols.forEach((col,q)=>{const on=(i,j)=>i>=0&&j>=0&&i<gw&&j<gh&&labels[j*gw+i]===q;ctx.fillStyle=col;ctx.beginPath();
+   for(let j=-1;j<gh;j++)for(let i=-1;i<gw;i++){const C=[[i,j+1],[i+1,j+1],[i+1,j],[i,j]],inn=C.map(([a,b])=>on(a,b));if(!inn.some(Boolean))continue;
+    const E=[[i+.5,j+1],[i+1,j+.5],[i+.5,j],[i,j+.5]],pts=[];
+    for(let k=0;k<4;k++){if(inn[k])pts.push(C[k]);if(inn[k]!==inn[(k+1)%4])pts.push(E[k])}
+    pts.forEach(([x,y],n)=>{const X=(x+.5)*sc,Y=(y+.5)*sc;n?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath()}
+   ctx.fill()})}
+
  const fw=Math.round(S.wmm/S.cell),fh=Math.round(S.hmm/S.cell),big=fw*fh>400000;
  $('pstat').textContent=`${(S.wmm/10).toFixed(1)} × ${(S.hmm/10).toFixed(1)} cm, printed at ${S.cell} mm detail (${fw} × ${fh} pixels), tallest point ${(S.base+Math.max(0,...P.heights)).toFixed(1)} mm.${big?' This is a lot of detail for this size: the download may take a while and the file will be large.':''}`}
 
 let pt=0;function schedulePrint(){clearTimeout(pt);pt=setTimeout(()=>{if(src)computePrint()},300)}
 for(const id of['pw','ph','pshape','pn','pres','pclean'])$(id).addEventListener('change',schedulePrint);
-$('pbase').addEventListener('change',drawPreview);
+$('pbase').addEventListener('change',drawPreview);$('pedge').addEventListener('change',drawPreview);$('pbc').addEventListener('change',drawPreview);
 $('pcols').addEventListener('input',e=>{const t=e.target;if(t.dataset.i){P.cols[+t.dataset.i]=t.value;P.custom=true;drawPreview()}
  else if(t.dataset.h){const v=parseFloat(t.value);P.heights[+t.dataset.h]=isFinite(v)?Math.min(10,Math.max(0,v)):0;drawPreview()}});
 $('precol').addEventListener('click',()=>{P.custom=false;P.cols=[];computePrint()});

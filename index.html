@@ -116,7 +116,7 @@ button:disabled{opacity:.5;cursor:wait}
     <h2>Make it printable</h2>
     <p class="note">Turns the transform shown above into a raised relief, one part per filament colour.</p>
   </div>
-  <section class="stage print">
+  <section class="stage print" id="printsec">
     <div>
       <div class="pview"><canvas id="pv" aria-label="Print preview in filament colours"></canvas></div>
       <p class="note" id="pstat"></p>
@@ -269,9 +269,9 @@ const settings=()=>({wmm:num('pw',1,18,10)*10,hmm:num('ph',1,18,10)*10,shape:$('
 const hex=c=>'#'+c.map(v=>Math.round(Math.min(255,Math.max(0,v))).toString(16).padStart(2,'0')).join('');
 const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
 
-// full=false: a quick preview, at most about 400 pixels across. full=true: the real print grid, used for the download.
+// full=false: a quick preview, at most about 250 pixels across. full=true: the real print grid, used for the download.
 function computePrint(full){
- const S=settings(),cell=full?S.cell:Math.max(S.cell,Math.max(S.wmm,S.hmm)/400);
+ const S=settings(),cell=full?S.cell:Math.max(S.cell,Math.max(S.wmm,S.hmm)/250);
  const gw=Math.max(2,Math.round(S.wmm/cell)),gh=Math.max(2,Math.round(S.hmm/cell)),N=gw*gh;
  const img=renderData(T.find(t=>t.id===cur),gw,gh,true).data,mask=new Uint8Array(N),px=new Float32Array(N*3);
  for(let j=0;j<gh;j++)for(let i=0;i<gw;i++){const k=j*gw+i;let ins=1;
@@ -279,8 +279,8 @@ function computePrint(full){
   const a=img[k*4+3]/255;for(let c=0;c<3;c++)px[k*3+c]=img[k*4+c]*a+255*(1-a)}
  // k-means on a sample of the pixels inside the shape
  const inside=[];for(let k=0;k<N;k++)if(mask[k])inside.push(k);
- const step=Math.max(1,Math.floor(inside.length/20000)),smp=inside.filter((_,i)=>i%step===0);
- const byL=smp.slice().sort((a,b)=>lum([px[a*3],px[a*3+1],px[a*3+2]])-lum([px[b*3],px[b*3+1],px[b*3+2]]));
+ const step=Math.max(1,Math.floor(inside.length/10000)),smp=inside.filter((_,i)=>i%step===0);
+ const lk=k=>.299*px[k*3]+.587*px[k*3+1]+.114*px[k*3+2],byL=smp.map(k=>[lk(k),k]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
  let C=[...Array(S.n)].map((_,q)=>{const k=byL[Math.floor((q+.5)/S.n*byL.length)];return[px[k*3],px[k*3+1],px[k*3+2]]});
  const near=k=>{let b=0,bd=1e18;for(let q=0;q<C.length;q++){const d=(px[k*3]-C[q][0])**2+(px[k*3+1]-C[q][1])**2+(px[k*3+2]-C[q][2])**2;if(d<bd){bd=d;b=q}}return b};
  for(let it=0;it<12;it++){const acc=C.map(()=>[0,0,0,0]);for(const k of smp){const q=near(k),a=acc[q];a[0]+=px[k*3];a[1]+=px[k*3+1];a[2]+=px[k*3+2];a[3]++}
@@ -312,27 +312,32 @@ function renderCols(){const n=P.cols.length;
  $('pcols').innerHTML=P.cols.map((c,i)=>`<div><input type="color" data-i="${i}" value="${c}" aria-label="Colour ${i+1}"><input type="number" data-h="${i}" min="0" max="10" step="0.2" value="${P.heights[i]}" aria-label="Height of colour ${i+1} in mm"></div>`).join('');
  const keep=Math.min(+$('pbc').value||0,n-1);$('pbc').innerHTML=P.cols.map((_,i)=>`<option value="${i}">Colour ${i+1}</option>`).join('');$('pbc').value=keep}
 
-function drawPreview(){const {gw,gh,labels}=P,cv=$('pv'),S=settings(),sm=S.edge==='smooth',sc=sm?Math.max(1,Math.floor(1200/Math.max(gw,gh))):1;
+function drawPreview(){const {gw,gh,labels}=P,cv=$('pv'),S=settings(),sm=S.edge==='smooth',sc=sm?Math.max(1,Math.min(4,Math.floor(1000/Math.max(gw,gh)))):1;
  cv.width=gw*sc;cv.height=gh*sc;cv.style.imageRendering=sm?'auto':'pixelated';
  cv.style.width=gw>=gh?'100%':'auto';cv.style.height=gw>=gh?'auto':'100%';cv.parentNode.style.aspectRatio=`${Math.max(gw/gh,.6)}`;
  const ctx=cv.getContext('2d');
  if(!sm){const im=ctx.createImageData(gw,gh),rgb=P.cols.map(h=>[1,3,5].map(o=>parseInt(h.substr(o,2),16)));
   for(let k=0;k<gw*gh;k++){const l=labels[k];if(l===255)continue;const c=rgb[l];im.data.set([c[0],c[1],c[2],255],k*4)}
   ctx.putImageData(im,0,0)}
- else{// same marching-squares outlines as the smooth 3D model, drawn on top of the base colour
-  ctx.fillStyle=P.cols[+$('pbc').value||0];ctx.beginPath();
-  if(S.shape==='ellipse')ctx.ellipse(cv.width/2,cv.height/2,cv.width/2,cv.height/2,0,0,TAU);else ctx.rect(0,0,cv.width,cv.height);ctx.fill();
-  P.cols.forEach((col,q)=>{const on=(i,j)=>i>=0&&j>=0&&i<gw&&j<gh&&labels[j*gw+i]===q;ctx.fillStyle=col;ctx.beginPath();
-   for(let j=-1;j<gh;j++)for(let i=-1;i<gw;i++){const C=[[i,j+1],[i+1,j+1],[i+1,j],[i,j]],inn=C.map(([a,b])=>on(a,b));if(!inn.some(Boolean))continue;
-    const E=[[i+.5,j+1],[i+1,j+.5],[i+.5,j],[i,j+.5]],pts=[];
-    for(let k=0;k<4;k++){if(inn[k])pts.push(C[k]);if(inn[k]!==inn[(k+1)%4])pts.push(E[k])}
-    pts.forEach(([x,y],n)=>{const X=(x+.5)*sc,Y=(y+.5)*sc;n?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath()}
-   ctx.fill()})}
+ else{// smooth: each screen pixel takes the colour of the marching-squares outline it falls in (same outlines as the smooth 3D model)
+  const Wc=cv.width,Hc=cv.height,im=new ImageData(Wc,Hc),d=im.data,rgb=P.cols.map(h=>[1,3,5].map(o=>parseInt(h.substr(o,2),16)));
+  const L=(i,j)=>i>=0&&j>=0&&i<gw&&j<gh?labels[j*gw+i]:255;
+  for(let y=0;y<Hc;y++){const fy=(y+.5)/sc-.5,j=Math.floor(fy),v=fy-j;
+   for(let x=0;x<Wc;x++){const fx=(x+.5)/sc-.5,i=Math.floor(fx),u=fx-i;
+    // nearest corner, and its neighbours along x and y
+    const ci=u<.5?i:i+1,cj=v<.5?j:j+1,ni=u<.5?i+1:i,nj=v<.5?j+1:j,du=u<.5?u:1-u,dv=v<.5?v:1-v;
+    const c=L(ci,cj),a=L(ni,cj),b=L(ci,nj);
+    let q=c;if(a!==c&&b!==c&&du+dv>.5)q=a===b?a:(du>dv?a:b);
+    if(q===255)continue;const k=(y*Wc+x)*4,col=rgb[q];d[k]=col[0];d[k+1]=col[1];d[k+2]=col[2];d[k+3]=255}}
+  ctx.putImageData(im,0,0)}
 
  const fw=Math.round(S.wmm/S.cell),fh=Math.round(S.hmm/S.cell),big=fw*fh>400000;
  $('pstat').textContent=`${(S.wmm/10).toFixed(1)} × ${(S.hmm/10).toFixed(1)} cm, printed at ${S.cell} mm detail (${fw} × ${fh} pixels), tallest point ${(S.base+Math.max(0,...P.heights)).toFixed(1)} mm.${big?' This is a lot of detail for this size: the download may take a while and the file will be large.':''}`}
 
-let pt=0;function schedulePrint(){clearTimeout(pt);pt=setTimeout(()=>{if(src)computePrint()},300)}
+// The print preview is only rebuilt while it is on screen, and not while a slider is being dragged.
+let pt=0,printVisible=false,printDirty=true;
+function schedulePrint(){printDirty=true;if(!printVisible)return;clearTimeout(pt);pt=setTimeout(()=>{if(src&&printVisible){printDirty=false;computePrint()}},500)}
+const pio=new IntersectionObserver(es=>{printVisible=es.some(e=>e.isIntersecting);if(printVisible&&printDirty)schedulePrint()});pio.observe($('printsec'));
 for(const id of['pw','ph','pshape','pn','pres','pclean'])$(id).addEventListener('change',schedulePrint);
 $('pbase').addEventListener('change',drawPreview);$('pedge').addEventListener('change',drawPreview);$('pbc').addEventListener('change',drawPreview);
 $('pcols').addEventListener('input',e=>{const t=e.target;if(t.dataset.i){P.cols[+t.dataset.i]=t.value;P.custom=true;drawPreview()}

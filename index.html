@@ -274,10 +274,11 @@ const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
 function computePrint(full){
  const S=settings(),cell=full?S.cell:Math.max(S.cell,Math.max(S.wmm,S.hmm)/250);
  const gw=Math.max(2,Math.round(S.wmm/cell)),gh=Math.max(2,Math.round(S.hmm/cell)),N=gw*gh;
- const img=renderData(T.find(t=>t.id===cur),gw,gh,true).data,mask=new Uint8Array(N),px=new Float32Array(N*3);
+ const mask=new Uint8Array(N),px=new Float32Array(N*3);
+ const readPx=smooth=>{const img=renderData(T.find(t=>t.id===cur),gw,gh,smooth).data;for(let k=0;k<N;k++){const a=img[k*4+3]/255;for(let c=0;c<3;c++)px[k*3+c]=img[k*4+c]*a+255*(1-a)}};
+ readPx(true);
  for(let j=0;j<gh;j++)for(let i=0;i<gw;i++){const k=j*gw+i;let ins=1;
-  if(S.shape==='ellipse'){const u=(2*i+1)/gw-1,v=(2*j+1)/gh-1;ins=u*u+v*v<=1?1:0}mask[k]=ins;
-  const a=img[k*4+3]/255;for(let c=0;c<3;c++)px[k*3+c]=img[k*4+c]*a+255*(1-a)}
+  if(S.shape==='ellipse'){const u=(2*i+1)/gw-1,v=(2*j+1)/gh-1;ins=u*u+v*v<=1?1:0}mask[k]=ins}
  // k-means on a sample of the pixels inside the shape
  const inside=[];for(let k=0;k<N;k++)if(mask[k])inside.push(k);
  const step=Math.max(1,Math.floor(inside.length/10000)),smp=inside.filter((_,i)=>i%step===0);
@@ -289,7 +290,8 @@ function computePrint(full){
  const flat=[];for(const b of[...bins.values()].sort((a,b)=>b[3]-a[3])){if(b[3]<smp.length*.004||flat.length>S.n)break;
   const c=[b[0]/b[3],b[1]/b[3],b[2]/b[3]];if(flat.every(f=>Math.hypot(f[0]-c[0],f[1]-c[1],f[2]-c[2])>50))flat.push([...c,b[3]])}
  const isFlat=flat.length===S.n&&flat.reduce((a,f)=>a+f[3],0)>smp.length*.55;
- if(isFlat)C=flat.map(f=>f.slice(0,3));
+ // ...and read it without blending, so an edge between two colours never turns into a third one
+ if(isFlat){C=flat.map(f=>f.slice(0,3));readPx(false)}
  for(let it=0;it<(isFlat?0:12);it++){const acc=C.map(()=>[0,0,0,0]);for(const k of smp){const q=near(k),a=acc[q];a[0]+=px[k*3];a[1]+=px[k*3+1];a[2]+=px[k*3+2];a[3]++}
   C=C.map((c,q)=>acc[q][3]?[acc[q][0]/acc[q][3],acc[q][1]/acc[q][3],acc[q][2]/acc[q][3]]:c)}
  C.sort((a,b)=>lum(a)-lum(b));

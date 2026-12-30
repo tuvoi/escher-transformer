@@ -13,6 +13,7 @@ Inspired by 3Blue1Brown's video [How (and why) to take a logarithm of an image](
 3. Tune it with the sliders.
 4. Under **Make it printable**, set the size in cm, the shape, 2 to 4 colours and the height of each colour.
 5. Click **Download for Bambu Studio**. You get a zip with a 3MF (one part per colour) and the same parts as STLs. Assign each part to an AMS slot and print.
+6. Rectangular prints from 5 to 17.5 cm per side also come with a wall frame sized to fit, in its own file. It prints in one piece without supports, hangs on one nail, and the print slides in from the top.
 
 You can also save the transformed picture as a wallpaper (Full HD, QHD, 4K, ultrawide, MacBook, phone or square) under **Save as wallpaper**.
 

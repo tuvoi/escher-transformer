@@ -120,6 +120,7 @@ button:disabled{opacity:.5;cursor:wait}
     <div>
       <div class="pview"><canvas id="pv" aria-label="Print preview in filament colours"></canvas></div>
       <p class="note" id="pstat"></p>
+      <p class="note" id="pframe"></p>
     </div>
     <div class="side">
       <div class="two">
@@ -145,7 +146,7 @@ button:disabled{opacity:.5;cursor:wait}
       </div>
       <p class="note">For a 0.2 mm nozzle, 0.2 mm detail matches what it can print. Finer detail makes bigger files and takes longer to build. Smooth edges cut each pixel corner diagonally, so curves lose their staircase look. Shape smoothing rounds off ragged colour borders before that.</p>
       <div class="btns"><button id="pdl" type="button" class="primary">Download for Bambu Studio</button><button id="precol" type="button">Use photo colours</button></div>
-      <p class="note" id="pmsg">The A1 Mini bed is 18 by 18 cm, so sizes stop there. The download is a .zip holding a 3MF file (and, if you choose, an STL copy of each part).</p>
+      <p class="note" id="pmsg">The A1 Mini bed is 18 by 18 cm, so sizes stop there. The download is a .zip holding a 3MF file (and, if you choose, an STL copy of each part), plus a matching wall frame for rectangular prints from 5 to 17.5 cm.</p>
     </div>
   </section>
 </main>
@@ -332,7 +333,8 @@ function drawPreview(){const {gw,gh,labels}=P,cv=$('pv'),S=settings(),sm=S.edge=
   ctx.putImageData(im,0,0)}
 
  const fw=Math.round(S.wmm/S.cell),fh=Math.round(S.hmm/S.cell),big=fw*fh>400000;
- $('pstat').textContent=`${(S.wmm/10).toFixed(1)} × ${(S.hmm/10).toFixed(1)} cm, printed at ${S.cell} mm detail (${fw} × ${fh} pixels), tallest point ${(S.base+Math.max(0,...P.heights)).toFixed(1)} mm.${big?' This is a lot of detail for this size: the download may take a while and the file will be large.':''}`}
+ $('pstat').textContent=`${(S.wmm/10).toFixed(1)} × ${(S.hmm/10).toFixed(1)} cm, printed at ${S.cell} mm detail (${fw} × ${fh} pixels), tallest point ${(S.base+Math.max(0,...P.heights)).toFixed(1)} mm.${big?' This is a lot of detail for this size: the download may take a while and the file will be large.':''}`;
+ $('pframe').textContent=frameWhyNot(S)||'Comes with a wall frame sized to this print: hangs on one nail, print slides in from the top, floats 8 mm off the wall.'}
 
 // The print preview is only rebuilt while it is on screen, and not while a slider is being dragged.
 let pt=0,printVisible=false,printDirty=true;
@@ -392,13 +394,60 @@ function prism(sel,z0,z1){const {gw,gh,cell}=P,V=[],F=[],W1=gw+1,idx=[0,1,2,3].m
   if(!on(i,j+1))quad(vt(0,i,j+1),vt(0,i+1,j+1),vt(1,i+1,j+1),vt(1,i,j+1),[0,-1,0])}
  return{V:new Float32Array(V),F:new Uint32Array(F)}}
 
+// ---------- Wall frame ----------
+// A one-piece frame sized to a rectangular print: it hangs on one centred nail, holds the print 8 mm off the wall, and the print slides in from the open top.
+// All sizes in mm. The model lies on its back (z = 0 is the wall side) and prints without supports.
+const FR={gap:8,rim:1.6,cover:1.1,play:.3,slack:.4,min:50,max:175};
+// Why a print gets no frame, or '' if it gets one.
+const frameWhyNot=S=>S.shape!=='rect'?'Wall frames only fit rectangular prints, so this oval downloads without one.'
+ :Math.min(S.wmm,S.hmm)<FR.min?'No wall frame at this size: frames start at 5 cm on the shortest side.'
+ :Math.max(S.wmm,S.hmm)>FR.max?'No wall frame at this size: above 17.5 cm the frame would not fit the A1 Mini bed.':'';
+
+// Splits a simple counter-clockwise polygon into triangles by cutting off ears. Returns point indices.
+function earclip(pts){const ix=pts.map((_,i)=>i),out=[],cr=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]),same=(a,b)=>a[0]===b[0]&&a[1]===b[1];
+ while(ix.length>3){let cut=-1;
+  for(let k=0;k<ix.length&&cut<0;k++){const a=pts[ix[(k+ix.length-1)%ix.length]],b=pts[ix[k]],c=pts[ix[(k+1)%ix.length]];if(cr(a,b,c)<=1e-9)continue;
+   if(!ix.some(i=>{const q=pts[i];return!same(q,a)&&!same(q,b)&&!same(q,c)&&cr(a,b,q)>=0&&cr(b,c,q)>=0&&cr(c,a,q)>=0}))cut=k}
+  if(cut<0)throw new Error('The wall frame could not be built.');
+  out.push(ix[(cut+ix.length-1)%ix.length],ix[cut],ix[(cut+1)%ix.length]);ix.splice(cut,1)}
+ return[...out,...ix]}
+
+// w, h: size of the print. t: its thickness at the tallest point.
+function wallFrame(w,h,t){const {gap,rim,cover,play,slack}=FR,out=play+rim,rise=cover+play,slot=t+slack,front=gap+slot+rise+.4,e=w/2,bar=2.4;
+ // Cross-section of the rim as [distance outside the print's edge, height above the wall]. Slopes are 45 degrees or steeper.
+ const pr=[[out,front],[out,gap],[out-gap,0],[out-gap-7,0],[out-gap-7,bar],[out-gap-.6,bar],[out-4,gap-1],[out-4,gap],[play,gap],[play,gap+slot],[-cover,gap+slot+rise],[-cover,front]],n=pr.length;
+ const V=[],F=[],vt=(x,y,z)=>V.push(x+e+out,y+rim,z)/3-1,tri=(a,b,c)=>F.push(a,b,c);
+ // The section runs down the right side, along the bottom and up the left side
+ const st=[s=>[e+s,h],s=>[e+s,play-s],s=>[-e-s,play-s],s=>[-e-s,h]].map(f=>pr.map(([s,z])=>vt(...f(s),z)));
+ // The crossbar joins the inner foot (section points 3 and 4) of both sides, from y0 to y1
+ const y0=h-26,y1=h-6,xb=e+out-gap-7,R=[0,bar].map(z=>[vt(xb,y1,z),vt(xb,y0,z)]),L=[0,bar].map(z=>[vt(-xb,y0,z),vt(-xb,y1,z)]);
+ for(let g=0;g<3;g++)for(let k=0;k<n;k++){const tri=(a,b,c)=>F.push(a,c,b),q=(k+1)%n,a=st[g][k],b=st[g][q],c=st[g+1][q],d=st[g+1][k],m=g===0?R:L;
+  if(g===1||k<2||k>4){tri(a,b,c);tri(a,c,d)}
+  else if(k===2){const c1=[b,...m[0],c];for(let i=0;i<3;i++)tri(a,c1[i],c1[i+1]);tri(a,c,d)}
+  else if(k===3){tri(a,b,m[1][0]);tri(a,m[1][0],m[0][0]);tri(m[0][1],m[1][1],c);tri(m[0][1],c,d)}
+  else{const c1=[a,...m[1],d];for(let i=0;i<3;i++)tri(b,c1[i+1],c1[i]);tri(b,c,d)}}
+ const cap=earclip([...pr].reverse()).map(i=>n-1-i);// the two open ends at the top
+ for(let i=0;i<cap.length;i+=3){tri(st[0][cap[i]],st[0][cap[i+2]],st[0][cap[i+1]]);tri(st[3][cap[i]],st[3][cap[i+1]],st[3][cap[i+2]])}
+ // Keyhole for one nail: the head passes the 9 mm hole, then the frame drops so the shank sits in the 3.6 mm slot. Clockwise, starting at the lowest point.
+ const cy=h-19,sy=h-11.5,r=4.5,rs=1.8,th=Math.asin(rs/r),hole=[];
+ for(let i=0;i<=20;i++){const a=-Math.PI/2-i/20*(Math.PI-th);hole.push([r*Math.cos(a),cy+r*Math.sin(a)])}
+ for(let i=0;i<=12;i++){const a=Math.PI-i/12*Math.PI;hole.push([rs*Math.cos(a),sy+rs*Math.sin(a)])}
+ for(let i=0;i<20;i++){const a=Math.PI/2-th-i/20*(Math.PI-th);hole.push([r*Math.cos(a),cy+r*Math.sin(a)])}
+ const H=[0,bar].map(z=>hole.map(([x,y])=>vt(x,y,z))),m=hole.length;
+ for(let i=0;i<m;i++){const j=(i+1)%m;tri(H[0][i],H[0][j],H[1][j]);tri(H[0][i],H[1][j],H[1][i])}
+ const face=[[-xb,y0],[xb,y0],[xb,y1],[-xb,y1],[-xb,y0],...hole,hole[0]],T3=earclip(face);
+ [0,1].forEach(z=>{const id=[L[z][0],R[z][1],R[z][0],L[z][1],L[z][0],...H[z],H[z][0]];
+  for(let i=0;i<T3.length;i+=3)z?tri(id[T3[i]],id[T3[i+1]],id[T3[i+2]]):tri(id[T3[i]],id[T3[i+2]],id[T3[i+1]])});
+ for(const [a,b] of[[L,R],[R,L]]){const p=[a[0][0],b[0][1],b[1][1],a[1][0]];tri(p[0],p[1],p[2]);tri(p[0],p[2],p[3])}
+ return{V:new Float32Array(V),F:new Uint32Array(F)}}
+
 function stl(m,name){const nt=m.F.length/3,b=new ArrayBuffer(84+50*nt),dv=new DataView(b);
  const head=new TextEncoder().encode(name.slice(0,79));new Uint8Array(b).set(head,0);dv.setUint32(80,nt,true);
  let o=84;for(let t=0;t<nt;t++){o+=12;for(let v=0;v<3;v++){const q=m.F[t*3+v]*3;dv.setFloat32(o,m.V[q],true);dv.setFloat32(o+4,m.V[q+1],true);dv.setFloat32(o+8,m.V[q+2],true);o+=12}o+=2}
  return new Uint8Array(b)}
 
-function model3mf(parts){const f=v=>+v.toFixed(3),out=[];
- out.push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Title">Escher relief</metadata>\n<resources>\n<basematerials id="1">');
+function model3mf(parts,title='Escher relief'){const f=v=>+v.toFixed(3),out=[];
+ out.push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<metadata name="Title">'+title+'</metadata>\n<resources>\n<basematerials id="1">');
  for(const p of parts)out.push(`<base name="${p.name}" displaycolor="${p.col.toUpperCase()}FF"/>`);
  out.push('</basematerials>\n');
  parts.forEach((p,n)=>{out.push(`<object id="${n+2}" type="model" name="${p.name}" pid="1" pindex="${n}"><mesh><vertices>\n`);let buf=[];
@@ -406,7 +455,7 @@ function model3mf(parts){const f=v=>+v.toFixed(3),out=[];
   out.push(buf.join('\n'),'\n</vertices><triangles>\n');buf=[];
   for(let i=0;i<p.m.F.length;i+=3){buf.push(`<triangle v1="${p.m.F[i]}" v2="${p.m.F[i+1]}" v3="${p.m.F[i+2]}"/>`);if(buf.length>5000){out.push(buf.join('\n'));buf=[]}}
   out.push(buf.join('\n'),'\n</triangles></mesh></object>\n')});
- const top=parts.length+2;out.push(`<object id="${top}" type="model" name="Escher relief"><components>`,parts.map((_,n)=>`<component objectid="${n+2}"/>`).join(''),`</components></object>\n</resources>\n<build><item objectid="${top}"/></build>\n</model>\n`);
+ const top=parts.length+2;out.push(`<object id="${top}" type="model" name="${title}"><components>`,parts.map((_,n)=>`<component objectid="${n+2}"/>`).join(''),`</components></object>\n</resources>\n<build><item objectid="${top}"/></build>\n</model>\n`);
  return new Blob(out)}
 
 // Minimal zip writer: deflate where the browser supports it, otherwise stored.
@@ -423,6 +472,12 @@ async function zip(files){const enc=new TextEncoder(),parts=[],cd=[];let off=0;
   parts.push(h,name,body);cd.push(c,name);off+=30+name.length+body.length}
  const cdSize=cd.reduce((s,x)=>s+x.byteLength,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
  return new Uint8Array(await new Blob([...parts,...cd,e]).arrayBuffer())}
+
+// Packs parts into a 3MF file.
+async function pack3mf(parts,title){const model=new Uint8Array(await model3mf(parts,title).arrayBuffer());
+ return await zip([{name:'[Content_Types].xml',data:'<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'},
+   {name:'_rels/.rels',data:'<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'},
+   {name:'3D/3dmodel.model',data:model}]);}
 
 // Saves a file: through Claude's download prompt inside claude.ai, or as a normal browser download elsewhere.
 async function saveFile(name,blob){
@@ -455,6 +510,16 @@ If the 3MF gives any trouble, import all the files in the stl folder together in
 "load these files as a single object with multiple parts", then set each part's filament the same way.
 `;
 
+const FRAME_README=`
+Wall frame
+
+The wall-frame file is a frame sized to this print. Print it separately, in any one colour.
+1. Open it as its own project. Keep it lying on its back, as it comes in. It needs no supports. 3 walls and 20% infill are enough.
+2. Put one small nail in the wall (head up to 8 mm wide) and leave about 4 mm sticking out.
+3. Hang the empty frame on the nail, then slide the print in from the top. It hides the nail and floats 8 mm off the wall.
+The rim covers about 1 mm of the picture on the left, right and bottom.
+`;
+
 const pmsg=$('pmsg'),pmsg0=pmsg.textContent;
 $('pdl').addEventListener('click',async()=>{const btn=$('pdl');btn.disabled=true;pmsg.textContent='Building the 3D model…';
  try{await new Promise(r=>setTimeout(r,30));const S=settings();computePrint(true);
@@ -463,16 +528,19 @@ $('pdl').addEventListener('click',async()=>{const btn=$('pdl');btn.disabled=true
   P.cols.forEach((col,i)=>{const h=P.heights[i]||0;if(h<=0)return;parts.push({name:`Colour ${i+1} ${col}`,file:`${i+1}-colour${i+1}`,col,m:(S.edge==='smooth'?smooth:prism)(k=>P.labels[k]===i,S.base,S.base+h)})});
   const real=parts.filter(p=>p.m.F.length);if(!real.length)throw new Error('Nothing to print: give the base or at least one colour some height.');
   pmsg.textContent='Packing the files…';await new Promise(r=>setTimeout(r,30));
-  const enc=new TextEncoder(),model=new Uint8Array(await model3mf(real).arrayBuffer());
-  const tmf=await zip([{name:'[Content_Types].xml',data:'<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'},
-   {name:'_rels/.rels',data:'<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'},
-   {name:'3D/3dmodel.model',data:model}]);
-  const files=[{name:'escher-relief.3mf',data:tmf,store:true},{name:'README.txt',data:README},...(S.stl?real.map(p=>({name:`stl/${p.file}.stl`,data:stl(p.m,p.name)})):[])];
+  const tmf=await pack3mf(real),files=[{name:'escher-relief.3mf',data:tmf,store:true}];
+  const noFrame=frameWhyNot(S);
+  if(!noFrame){// sized from the finished model, which can be a fraction of a mm larger than the typed size
+   const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const {m} of real)for(let i=0;i<m.V.length;i++){const a=i%3,v=m.V[i];if(v<lo[a])lo[a]=v;if(v>hi[a])hi[a]=v}
+   const fm=wallFrame(hi[0]-lo[0],hi[1]-lo[1],hi[2]),fn=`wall-frame-${+S.wmm.toFixed(1)}x${+S.hmm.toFixed(1)}mm`;
+   files.push({name:fn+'.3mf',data:await pack3mf([{name:'Wall frame',col:'#ece8de',m:fm}],'Wall frame'),store:true});
+   if(S.stl)files.push({name:fn+'.stl',data:stl(fm,'Wall frame')})}
+  files.push({name:'README.txt',data:noFrame?README:README+FRAME_README},...(S.stl?real.map(p=>({name:`stl/${p.file}.stl`,data:stl(p.m,p.name)})):[]));
   const out=await zip(files);
   pmsg.textContent='Ready, asking to save…';
   const res=await saveFile(`escher-relief-${cur}.zip`,new Blob([out],{type:'application/zip'}));
   if(res==='unavailable'){pmsg.textContent='Downloads are not available in this view. Open the page on claude.ai or the GitHub site to save the file.';return}
-  pmsg.textContent=`Saved. Unzip it and open escher-relief.3mf in Bambu Studio (steps are in README.txt). ${real.length} parts.`}
+  pmsg.textContent=`Saved. Unzip it and open escher-relief.3mf in Bambu Studio (steps are in README.txt). ${real.length} parts${noFrame?'':', plus a wall frame in its own file'}.`}
  catch(e){pmsg.textContent=e&&e.code==='declined'?pmsg0:e&&e.code?`The download did not go through (${e.code}).`:(e&&e.message)||'Something went wrong while building the model.'}
  finally{btn.disabled=false}});
 
